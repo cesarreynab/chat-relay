@@ -207,6 +207,35 @@ class RelayTest(unittest.TestCase):
         _, _, state, _ = self.tick(self.a, self.a_root, key)
         self.assertEqual('Backup published', state[key]['status'])
 
+    def test_claude_title_prefers_rename_then_generated_title_then_prompt(self):
+        session, _, file = self.claude_session()
+        file.write_text('', encoding='utf-8')
+        project = str(self.a_root / 'demo')
+        append_row(file, type='user', sessionId=session, cwd=project, message={'content': [
+            {'type': 'text', 'text': '<ide_opened_file>The user opened the file x.md</ide_opened_file>'},
+            {'type': 'text', 'text': '<system-reminder>context</system-reminder> Investigate the  report'}]})
+        self.assertEqual('Investigate the report', self.ac.catalog()[session].title)
+        append_row(file, type='ai-title', sessionId=session, aiTitle='First generated title')
+        append_row(file, type='ai-title', sessionId=session, aiTitle='Generated title')
+        self.assertEqual('Generated title', self.ac.catalog()[session].title)
+        append_row(file, type='custom-title', sessionId=session, customTitle='Renamed chat')
+        self.assertEqual('Renamed chat', self.ac.catalog()[session].title)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process snapshot')
+    def test_process_check_lists_processes_and_retries_when_unavailable(self):
+        from unittest import mock
+        from chat_relay import relay
+
+        self.assertIn('csrss.exe', relay.running_processes())
+        with mock.patch.object(relay, 'running_processes', side_effect=OSError('snapshot failed')):
+            with self.assertRaisesRegex(Busy, 'Retrying'):
+                relay.check_idle('codex')
+        with mock.patch.object(relay, 'running_processes', return_value={'code.exe'}):
+            with self.assertRaisesRegex(Busy, 'Close VS Code and Codex'):
+                relay.check_idle('codex')
+        with mock.patch.object(relay, 'running_processes', return_value={'explorer.exe'}):
+            relay.check_idle('claude')
+
     def test_codex_chat_without_goal(self):
         session, key = self.codex_session()
         with sqlite3.connect(self.ax.home / DATABASES['goals']) as db:

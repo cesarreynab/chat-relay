@@ -19,6 +19,7 @@ from .relay import FAILURES, Relay
 
 
 POLL_SECONDS = 12
+QUIT_REQUEST = 'quit-request'
 GOALS = {'active': 'Active', 'completed': 'Completed', 'complete': 'Completed',
          'paused': 'Paused', 'blocked': 'Blocked', 'budget_limited': 'Budget reached',
          'failed': 'Failed'}
@@ -280,6 +281,11 @@ class App:
         if path.exists():
             path.unlink(missing_ok=True)
             self.show_settings()
+        request = self.home / QUIT_REQUEST
+        if request.exists():
+            # Written by Install.ps1 and Uninstall.ps1: quit as if chosen from the tray menu.
+            request.unlink(missing_ok=True)
+            self.quit()
         while not self.actions.empty():
             action, args = self.actions.get()
             try:
@@ -317,6 +323,8 @@ def main():
             if args.settings:
                 (home / 'show-settings').touch()
             return
+        # A request left over from an installer that gave up waiting must not close this instance.
+        (home / QUIT_REQUEST).unlink(missing_ok=True)
         log = RotatingFileHandler(home / 'relay.log', maxBytes=1024 * 1024, backupCount=2, encoding='utf-8')
         logging.basicConfig(handlers=[log], level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
         try:

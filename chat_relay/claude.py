@@ -7,6 +7,8 @@ import re
 from .common import Busy, Chat, Conflict, SESSION_ID, confined, staged_file, stamp
 
 
+CONTEXT_TAGS = re.compile(r'<(ide_[a-z_]+|system-reminder)>.*?</\1>', re.DOTALL)
+
 def project_folder(cwd):
     slug = re.sub(r'[^A-Za-z0-9]', '-', str(cwd))
     if len(slug) > 200:
@@ -39,8 +41,17 @@ def message_text(row):
     return ''
 
 
+def prompt_text(row):
+    """The user's own words, without the context blocks the IDE and harness prepend."""
+    text = CONTEXT_TAGS.sub(' ', message_text(row)).strip()
+    if text.startswith(('<local-command-', '<command-name>')):
+        return ''
+    return ' '.join(text.split())
+
+
 def describe(session, source):
-    title = first = cwd = goal = ''
+    # Claude Code names a chat by its /rename title, then its generated title, then its first prompt.
+    title = ai_title = first = cwd = goal = ''
     for row, _ in records(source):
         if row.get('sessionId', session) != session or row.get('isSidechain'):
             continue
@@ -49,10 +60,10 @@ def describe(session, source):
         kind = row.get('type')
         if kind == 'custom-title' and isinstance(row.get('customTitle'), str):
             title = row['customTitle']
+        elif kind == 'ai-title' and isinstance(row.get('aiTitle'), str):
+            ai_title = row['aiTitle']
         elif kind == 'user' and not first and not row.get('isMeta'):
-            text = message_text(row).strip()
-            if text and not text.startswith(('<local-command-', '<command-name>')):
-                first = ' '.join(text.split())[:160]
+            first = prompt_text(row)[:160]
         elif kind == 'attachment':
             entry = row.get('attachment') or {}
             if entry.get('type') == 'goal_status':
@@ -67,7 +78,7 @@ def describe(session, source):
                     goal = 'active'
                     if not first and isinstance(cmd.get('args'), str):
                         first = '/goal ' + cmd['args'][:154]
-    return title or first or session, cwd, goal
+    return title.strip() or ai_title.strip() or first or session, cwd, goal
 
 
 class Claude:

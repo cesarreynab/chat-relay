@@ -4,15 +4,16 @@ Chat Relay syncs your selected local chats and Goals from **Codex** and **Claude
 
 ## Install
 
-1. Download and extract the ZIP from [Releases](https://github.com/cesarreynab/chat-relay/releases).
-2. Open PowerShell in the extracted folder. You need Python 3.11 or later with Tcl/Tk and Python on your PATH.
-3. Run the installer.
+1. Download and extract `ChatRelay-<version>.zip` from [Releases](https://github.com/cesarreynab/chat-relay/releases).
+2. Open PowerShell in the extracted folder and run the installer. Python is not required.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1
 ```
 
-The installer creates a local virtual environment, adds a Start menu shortcut, and opens **Settings**. Chat Relay also starts when you sign in. If the icon is absent from the notification area, check the hidden icons. To update, quit Chat Relay from the tray and run the new installer.
+The installer copies `ChatRelay.exe` to `%LOCALAPPDATA%\ChatRelay\program`, adds a Start menu shortcut, and opens **Settings**. Chat Relay also starts when you sign in. If the icon is absent from the notification area, check the hidden icons. To update, run the new installer: it asks the running copy to finish its current sync and quit, and keeps your settings.
+
+To uninstall, use **Settings > Apps > Installed apps > Chat Relay**, or run `Uninstall.ps1` from `%LOCALAPPDATA%\ChatRelay`. Add `-RemoveData` to also delete this device's settings and sync state. The shared folder is never changed.
 
 ## Set up two devices
 
@@ -36,8 +37,12 @@ Revisions live in `ChatRelay-v1` inside the shared folder. The ZIPs contain nati
 
 ## Development
 
+Requires Python 3.11 or later with Tcl/Tk.
+
 ```powershell
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 python -m chat_relay --settings
 ```
+
+`Build.ps1` runs the tests and builds `dist\ChatRelay\ChatRelay.exe` and the release archive `dist\ChatRelay-<version>.zip` with PyInstaller. Running `Install.ps1` from a source checkout builds first.

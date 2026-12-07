@@ -1,11 +1,12 @@
 """Relay selected sessions via immutable, checksummed revisions in a shared folder."""
+import ctypes
+from ctypes import wintypes
 import hashlib
 import json
 import logging
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
 import time
 import uuid
 import zipfile
@@ -17,19 +18,57 @@ from .common import (Busy, Conflict, HEX_ID, SHA256, Settings, atomic_json, conf
 
 
 LOG = logging.getLogger(__name__)
-FAILURES = (OSError, ValueError, KeyError, TypeError, sqlite3.Error, zipfile.BadZipFile,
-            subprocess.SubprocessError)
+FAILURES = (OSError, ValueError, KeyError, TypeError, sqlite3.Error, zipfile.BadZipFile)
 SHARE = 'ChatRelay-v1'
 VERSION = 1
 STATUS_VERSION = 2
 
 
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [('dwSize', wintypes.DWORD), ('cntUsage', wintypes.DWORD), ('th32ProcessID', wintypes.DWORD),
+                ('th32DefaultHeapID', ctypes.c_size_t), ('th32ModuleID', wintypes.DWORD),
+                ('cntThreads', wintypes.DWORD), ('th32ParentProcessID', wintypes.DWORD),
+                ('pcPriClassBase', ctypes.c_long), ('dwFlags', wintypes.DWORD),
+                ('szExeFile', ctypes.c_wchar * 260)]
+
+
+def running_processes():
+    """Image names of every running process, read in-process with the Toolhelp API.
+
+    tasklist.exe occasionally failed to start (0xC0000142) or hung while Windows was
+    resuming, which surfaced as sync errors; the snapshot has no child process to fail.
+    """
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    kernel.Process32FirstW.argtypes = kernel.Process32NextW.argtypes = (
+        wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    snapshot = kernel.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if snapshot in (None, wintypes.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        entry = PROCESSENTRY32W(dwSize=ctypes.sizeof(PROCESSENTRY32W))
+        names = set()
+        more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            names.add(entry.szExeFile.lower())
+            more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+        if not names:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return names
+    finally:
+        kernel.CloseHandle(snapshot)
+
+
 def check_idle(provider):
-    processes = subprocess.run(['tasklist.exe', '/NH', '/FO', 'CSV'], capture_output=True,
-                               check=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW).stdout.lower()
-    editors = (b'"code.exe"', b'"code - insiders.exe"')
-    names = (b'"codex.exe"',) if provider == 'codex' else (b'"claude.exe"',)
-    if any(name in processes for name in (*editors, *names)):
+    try:
+        processes = running_processes()
+    except OSError as error:
+        raise Busy('Could not check whether VS Code is running. Retrying.') from error
+    editors = {'code.exe', 'code - insiders.exe'}
+    names = {'codex.exe'} if provider == 'codex' else {'claude.exe'}
+    if processes & (editors | names):
         label = 'Codex' if provider == 'codex' else 'Claude Code'
         raise Busy(f'Close VS Code and {label} to sync this chat.')
 
