@@ -11,7 +11,7 @@ Chat Relay syncs your selected local chats and Goals from **Codex** and **Claude
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1
 ```
 
-The installer copies `ChatRelay.exe` to `%LOCALAPPDATA%\ChatRelay\program`, adds a Start menu shortcut, and opens **Settings**. Chat Relay also starts when you sign in. If the icon is absent from the notification area, check the hidden icons. To update, run the new installer: it asks the running copy to finish its current sync and quit, and keeps your settings.
+The installer copies `ChatRelay.exe` to `%LOCALAPPDATA%\ChatRelay\program`, adds a Start menu shortcut, and opens **Settings**. Chat Relay also starts when you sign in. If the icon is absent from the notification area, check the hidden icons. Chat Relay updates itself. It checks [Releases](https://github.com/cesarreynab/chat-relay/releases) two minutes after it starts and every six hours, or when you choose **Check for updates** in the tray menu. It downloads a newer release, verifies the archive's SHA-256 digest published by GitHub, waits until the Settings window is closed, finishes the current sync, and restarts on the new version. The installer's output is in `%LOCALAPPDATA%\ChatRelay\update.log`. To update by hand, run the new installer; it keeps your settings. Versions before 0.3.0 cannot update themselves: quit them from the tray before you run the installer.
 
 To uninstall, use **Settings > Apps > Installed apps > Chat Relay**, or run `Uninstall.ps1` from `%LOCALAPPDATA%\ChatRelay`. Add `-RemoveData` to also delete this device's settings and sync state. The shared folder is never changed.
 

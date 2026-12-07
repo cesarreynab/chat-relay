@@ -49,7 +49,7 @@ if ($RemoveData) {
     Remove-Item -LiteralPath $installDirectory -Recurse -Force
     Write-Output 'Chat Relay and its local data were removed. The shared folder was not changed.'
 } else {
-    foreach ($item in 'program', 'app', 'venv', 'ChatRelay.ico', 'quit-request', 'Uninstall.ps1') {
+    foreach ($item in 'program', 'program.new', 'program.old', 'updates', 'app', 'venv', 'ChatRelay.ico', 'quit-request', 'Uninstall.ps1') {
         Remove-Item -LiteralPath (Join-Path $installDirectory $item) -Recurse -Force -ErrorAction SilentlyContinue
     }
     Write-Output "Chat Relay was removed. Settings and sync state remain in $installDirectory."

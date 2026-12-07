@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import pystray
 
+from . import __version__, updater
 from .branding import image
 from .common import PROVIDERS, Settings, local_data, regular_path, relative_workspace
 from .relay import FAILURES, Relay
@@ -64,6 +65,8 @@ class App:
         self.actions = queue.SimpleQueue()
         self.wake = threading.Event()
         self.stop = threading.Event()
+        self.check_updates = threading.Event()
+        self.manual_check = False
         self._build()
 
         menu = pystray.Menu(
@@ -71,13 +74,17 @@ class App:
             pystray.MenuItem('Sync now', self.dispatch(self.wake.set)),
             pystray.MenuItem('Open shared folder', self.dispatch(self.open_folder)),
             pystray.MenuItem('Open log', self.dispatch(lambda: open_path(self.home / 'relay.log'))),
+            pystray.MenuItem('Check for updates', self.dispatch(self.request_update_check),
+                             visible=updater.supported()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem('Quit', self.dispatch(self.quit)),
         )
-        self.tray = pystray.Icon('ChatRelay', self.icon_image, 'Chat Relay', menu)
+        self.tray = pystray.Icon('ChatRelay', self.icon_image, f'Chat Relay {__version__}', menu)
         self.tray.run_detached()
         self.worker = threading.Thread(target=self._worker, name='relay', daemon=True)
         self.worker.start()
+        if updater.supported():
+            threading.Thread(target=self._updater, name='updater', daemon=True).start()
         self.root.after(180, self._actions)
         if show:
             self.show_settings()
@@ -271,6 +278,50 @@ class App:
         except Exception:
             LOG.exception('The sync worker failed to start.')
             self.actions.put((self.results, ({}, {}, {}, ['The sync worker failed to start. See the log for details.'])))
+
+    def request_update_check(self):
+        self.manual_check = True
+        self.check_updates.set()
+
+    def notify(self, message):
+        try:
+            self.tray.notify(message, 'Chat Relay')
+        except Exception:
+            LOG.exception('Could not show a notification.')
+
+    def _updater(self):
+        self.check_updates.wait(updater.FIRST_CHECK_SECONDS)
+        while not self.stop.is_set():
+            self.check_updates.clear()
+            manual, self.manual_check = self.manual_check, False
+            try:
+                found = updater.newer_release(updater.latest_release())
+                if found is None:
+                    updater.clean(self.home)
+                    if manual:
+                        self.actions.put((self.notify, (f'Chat Relay {__version__} is up to date.',)))
+                else:
+                    version, url, digest = found
+                    LOG.info('Downloading update %s.', version)
+                    installer = updater.prepare(self.home, version, url, digest)
+                    self.actions.put((self.install_update, (installer, version)))
+                    return
+            except updater.FAILURES as error:
+                LOG.warning('Update check failed: %s', error)
+                if manual:
+                    self.actions.put((self.notify, (f'Could not check for updates: {error}',)))
+            self.check_updates.wait(updater.CHECK_SECONDS)
+
+    def install_update(self, installer, version):
+        if self.stop.is_set():
+            return
+        if self.root.state() != 'withdrawn':
+            # Do not discard a selection the user is still editing; try again shortly.
+            self.root.after(60_000, self.install_update, installer, version)
+            return
+        LOG.info('Installing update %s.', version)
+        self.notify(f'Updating to Chat Relay {version}…')
+        updater.launch(installer)
 
     def results(self, local, remote, states, errors):
         self.local, self.remote, self.states, self.errors = local, remote, states, errors

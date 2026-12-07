@@ -2,7 +2,10 @@
 param(
     [string]$Python = 'python.exe',
     [switch]$NoLaunch,
-    [switch]$NoShortcuts
+    [switch]$NoShortcuts,
+    # Used by the app's updater: log to update.log and restart in the notification area only.
+    # Every release's installer must accept this switch.
+    [switch]$Background
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,7 +26,8 @@ function Stop-ChatRelay([string]$Directory) {
     # The app finishes any sync in progress and exits when this file appears.
     $request = Join-Path $Directory 'quit-request'
     New-Item -ItemType File -Path $request -Force | Out-Null
-    $deadline = (Get-Date).AddSeconds(60)
+    # Allow time to finish exporting or importing a large chat.
+    $deadline = (Get-Date).AddSeconds(180)
     while ((Get-ChatRelayProcess $Directory) -and (Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 500
     }
@@ -33,6 +37,15 @@ function Stop-ChatRelay([string]$Directory) {
     }
 }
 
+$installDirectory = if ($env:CHAT_RELAY_HOME) { $env:CHAT_RELAY_HOME } else {
+    Join-Path $env:LOCALAPPDATA 'ChatRelay'
+}
+New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
+$installDirectory = (Resolve-Path -LiteralPath $installDirectory).Path
+if ($Background) {
+    Start-Transcript -Path (Join-Path $installDirectory 'update.log') -Force | Out-Null
+}
+
 $source = Join-Path $PSScriptRoot 'ChatRelay'
 if (-not (Test-Path -LiteralPath (Join-Path $source 'ChatRelay.exe'))) {
     # A source checkout has no executable yet: build it.
@@ -40,23 +53,42 @@ if (-not (Test-Path -LiteralPath (Join-Path $source 'ChatRelay.exe'))) {
     $source = Join-Path $PSScriptRoot 'dist\ChatRelay'
 }
 
-$installDirectory = if ($env:CHAT_RELAY_HOME) { $env:CHAT_RELAY_HOME } else {
-    Join-Path $env:LOCALAPPDATA 'ChatRelay'
-}
-New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
-$installDirectory = (Resolve-Path -LiteralPath $installDirectory).Path
-Stop-ChatRelay $installDirectory
-
 $programDirectory = Join-Path $installDirectory 'program'
-Remove-Item -LiteralPath $programDirectory -Recurse -Force -ErrorAction SilentlyContinue
-Copy-Item -LiteralPath $source -Destination $programDirectory -Recurse
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall.ps1') -Destination $installDirectory -Force
-# Files of the Python-based releases. Settings, state and the log stay where they are.
-foreach ($legacy in 'app', 'venv', 'ChatRelay.ico') {
-    Remove-Item -LiteralPath (Join-Path $installDirectory $legacy) -Recurse -Force -ErrorAction SilentlyContinue
+$executable = Join-Path $programDirectory 'ChatRelay.exe'
+$incoming = Join-Path $installDirectory 'program.new'
+$previous = Join-Path $installDirectory 'program.old'
+# Copy while the current version keeps running, so it is only stopped for the swap.
+foreach ($stale in $incoming, $previous) {
+    Remove-Item -LiteralPath $stale -Recurse -Force -ErrorAction SilentlyContinue
+}
+Copy-Item -LiteralPath $source -Destination $incoming -Recurse
+
+$stopped = $false
+try {
+    Stop-ChatRelay $installDirectory
+    $stopped = $true
+    if (Test-Path -LiteralPath $programDirectory) {
+        Rename-Item -LiteralPath $programDirectory -NewName 'program.old'
+    }
+    try {
+        Rename-Item -LiteralPath $incoming -NewName 'program'
+    } catch {
+        if (Test-Path -LiteralPath $previous) { Rename-Item -LiteralPath $previous -NewName 'program' }
+        throw
+    }
+    Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Uninstall.ps1') -Destination $installDirectory -Force
+    # Files of the Python-based releases. Settings, state and the log stay where they are.
+    foreach ($legacy in 'app', 'venv', 'ChatRelay.ico') {
+        Remove-Item -LiteralPath (Join-Path $installDirectory $legacy) -Recurse -Force -ErrorAction SilentlyContinue
+    }
+} finally {
+    # Whatever happened after stopping it, bring back the version that is now in place.
+    if ($stopped -and $Background -and (Test-Path -LiteralPath $executable)) {
+        Start-Process -FilePath $executable -WorkingDirectory $programDirectory
+    }
 }
 
-$executable = Join-Path $programDirectory 'ChatRelay.exe'
 $version = Get-Content -LiteralPath (Join-Path $programDirectory 'version.txt') -ErrorAction SilentlyContinue
 if (-not $NoShortcuts) {
     $shell = New-Object -ComObject WScript.Shell
@@ -91,7 +123,10 @@ foreach ($flag in 'NoModify', 'NoRepair') {
     Set-ItemProperty -Path $uninstallKey -Name $flag -Value 1 -Type DWord
 }
 
-if (-not $NoLaunch) {
+if (-not $NoLaunch -and -not $Background) {
     Start-Process -FilePath $executable -ArgumentList '--settings' -WorkingDirectory $programDirectory
 }
 Write-Output "Chat Relay $version installed in $programDirectory"
+if ($Background) {
+    Stop-Transcript | Out-Null
+}
